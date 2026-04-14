@@ -12,7 +12,8 @@ from urllib.parse import urlparse
 import pandas as pd
 from bs4 import BeautifulSoup
 
-from quant.domain.models import CorporateEvent, DailyBar, NoticeItem
+from quant.domain.models import CorporateEvent, DailyBar, NoticeItem, SectorBar, Symbol
+from quant.domain.sectors import canonicalize_sector
 
 
 def _normalize_space(value: str) -> str:
@@ -42,6 +43,12 @@ class ArticleReference:
     url: str
     title: str
     published_date: date
+
+
+@dataclass(slots=True)
+class CompanyReference:
+    symbol: str
+    url: str
 
 
 def parse_sharesansar_today_share_price_html(text: str) -> list[DailyBar]:
@@ -82,6 +89,20 @@ def parse_sharesansar_today_share_price_html(text: str) -> list[DailyBar]:
     return bars
 
 
+def parse_sharesansar_company_refs_from_today_share_price_html(text: str) -> list[CompanyReference]:
+    soup = BeautifulSoup(text, "lxml")
+    refs: list[CompanyReference] = []
+    seen: set[str] = set()
+    for anchor in soup.select("table#headFixed tbody a[href*='/company/']"):
+        symbol = _normalize_space(anchor.get_text(" ", strip=True)).upper()
+        url = anchor.get("href", "").strip()
+        if not symbol or not url or symbol in seen:
+            continue
+        refs.append(CompanyReference(symbol=symbol, url=url))
+        seen.add(symbol)
+    return refs
+
+
 def parse_sharesansar_book_closure_listing_html(text: str) -> list[ArticleReference]:
     soup = BeautifulSoup(text, "lxml")
     refs: list[ArticleReference] = []
@@ -99,6 +120,98 @@ def parse_sharesansar_book_closure_listing_html(text: str) -> list[ArticleRefere
             )
         )
     return refs
+
+
+def parse_sharesansar_investment_html(text: str) -> list[SectorBar]:
+    soup = BeautifulSoup(text, "lxml")
+    as_of_node = soup.select_one(".indices-block h5 span.text-org")
+    if as_of_node is not None:
+        trade_date = date.fromisoformat(as_of_node.get_text(strip=True))
+    else:
+        as_of_match = re.search(r"As of\s*:?\s*(\d{4}-\d{2}-\d{2})", soup.get_text(" ", strip=True), re.IGNORECASE)
+        if not as_of_match:
+            raise ValueError("could not find investment sub-index date")
+        trade_date = date.fromisoformat(as_of_match.group(1))
+
+    tables = pd.read_html(StringIO(text))
+    records: list[SectorBar] = []
+    for dataframe in tables:
+        for row in dataframe.itertuples(index=False):
+            values = list(row)
+            if len(values) < 5:
+                continue
+            row_name = _normalize_space(str(values[0]))
+            sector = canonicalize_sector(row_name)
+            if sector is None or sector == row_name.upper():
+                if "INDEX" not in row_name.upper() and "SUBINDEX" not in row_name.upper():
+                    continue
+            if len(values) < 8:
+                continue
+            records.append(
+                SectorBar(
+                    trade_date=trade_date,
+                    sector=sector or row_name.upper(),
+                    open=_parse_money(values[1]),
+                    high=_parse_money(values[2]),
+                    low=_parse_money(values[3]),
+                    close=_parse_money(values[4]),
+                    volume=_parse_money(values[5]),
+                    metadata={
+                        "point_change": _parse_money(values[6]),
+                        "pct_change": _parse_money(values[7]),
+                        "source": "sharesansar_investment",
+                    },
+                )
+            )
+        if records:
+            break
+    if not records:
+        raise ValueError("could not parse investment sub-indices table")
+    return records
+
+
+def parse_sharesansar_company_profile_html(text: str, *, url: str) -> Symbol:
+    soup = BeautifulSoup(text, "lxml")
+    title_text = _normalize_space(soup.select_one("h1").get_text(" ", strip=True)) if soup.select_one("h1") else ""
+    lines = [
+        _normalize_space(line)
+        for line in soup.get_text("\n", strip=True).splitlines()
+        if _normalize_space(line)
+    ]
+
+    symbol_line = next((line for line in lines if line.startswith("Symbol") or "Symbol:" in line), "")
+    sector_line = next((line for line in lines if line.startswith("Sector") or "Sector:" in line), "")
+    website_line = next((line for line in lines if line.startswith("Website Link")), "")
+    registrar_line = next((line for line in lines if line.startswith("Share Registrar") or "Share Registrar:" in line), "")
+
+    symbol_match = re.search(r"Symbol[:\s]+([A-Z0-9.\-]+)", symbol_line)
+    name_match = re.search(r"^(.*?)\(\s*([A-Z0-9.\-]+)\s*\)$", title_text)
+    sector_match = re.search(r"Sector[:\s]+(.+)", sector_line)
+    website_match = re.search(r"Website Link[:\s]+(https?://\S+)", website_line)
+    registrar_match = re.search(r"Share Registrar[:\s]+(.+)", registrar_line)
+
+    symbol = (
+        symbol_match.group(1).upper()
+        if symbol_match
+        else PurePosixPath(urlparse(url).path).name.upper()
+    )
+    name = name_match.group(1).strip() if name_match else symbol
+    sector = canonicalize_sector(sector_match.group(1)) if sector_match else None
+    metadata = {
+        "url": url,
+        "source": "sharesansar_company_profile",
+    }
+    if website_match:
+        metadata["website"] = website_match.group(1)
+    if registrar_match:
+        metadata["share_registrar"] = _normalize_space(registrar_match.group(1))
+
+    return Symbol(
+        symbol=symbol,
+        name=name,
+        sector=sector,
+        metadata=metadata,
+    )
 
 
 def _extract_cmpjson(text: str) -> list[dict]:
@@ -147,7 +260,7 @@ def parse_sharesansar_book_closure_detail_html(text: str, *, url: str) -> Corpor
         title = _normalize_space(title_node.get_text(" ", strip=True))
     elif soup.title and soup.title.string:
         title = _normalize_space(soup.title.string.split("- ||")[0].strip())
-    body_node = soup.select_one("#newsdetail-content")
+    body_node = soup.select_one("#newsdetail-content") or soup.select_one(".news-detail")
     body_text = _normalize_space(body_node.get_text(" ", strip=True) if body_node else "")
     tag_text = " ".join(node.get_text(" ", strip=True) for node in soup.select(".tags"))
     symbol = _infer_symbol(soup, text, title)

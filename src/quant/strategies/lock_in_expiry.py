@@ -22,6 +22,7 @@ class LockInExpiryStrategy(Strategy):
         corporate_events: list[CorporateEvent],
     ) -> list[Signal]:
         latest_bars = self.prepare_dataset(daily_bars=daily_bars, corporate_events=corporate_events)["latest_bars"]
+        warning_window_days = int(self._parameter("warning_window_days", self.warning_window_days))
         signals: list[Signal] = []
         for event in corporate_events:
             if event.event_type != "LOCK_IN_EXPIRY" or event.record_date is None:
@@ -29,10 +30,10 @@ class LockInExpiryStrategy(Strategy):
             if event.symbol not in latest_bars:
                 continue
             days_to_expiry = (event.record_date - as_of).days
-            if not 0 <= days_to_expiry <= self.warning_window_days:
+            if not 0 <= days_to_expiry <= warning_window_days:
                 continue
             locked_shares = int(event.metadata.get("locked_shares") or 0)
-            confidence = min(0.9, 0.5 + days_to_expiry / self.warning_window_days * 0.2 + (locked_shares > 0) * 0.1)
+            confidence = min(0.9, 0.5 + days_to_expiry / warning_window_days * 0.2 + (locked_shares > 0) * 0.1)
             signals.append(
                 Signal(
                     strategy_id=self.strategy_id,

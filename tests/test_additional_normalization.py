@@ -20,6 +20,10 @@ NOTICE_ITEMS_CSV = """notice_id,source,published_at,title,url,body,metadata_json
 ntc-1,NRB,2026-04-14T12:00:00+00:00,Margin circular,https://example.com/circular,Updated lending rule,"{""sector"": ""BANKING""}"
 """
 
+SYMBOLS_CSV = """symbol,name,sector,instrument_type,is_active,metadata_json
+NABIL,Nabil Bank,BANKING,EQUITY,1,"{""source"": ""manual""}"
+"""
+
 
 def test_normalize_supports_sector_floorsheet_and_notice_datasets(tmp_path: Path) -> None:
     paths = QuantPaths.from_root(tmp_path)
@@ -32,6 +36,7 @@ def test_normalize_supports_sector_floorsheet_and_notice_datasets(tmp_path: Path
         ("sector_bars", SECTOR_BARS_CSV),
         ("floorsheet_trades", FLOORSHEET_TRADES_CSV),
         ("notice_items", NOTICE_ITEMS_CSV),
+        ("symbols", SYMBOLS_CSV),
     ]:
         snapshots.save_bytes(
             dataset=dataset,
@@ -42,8 +47,9 @@ def test_normalize_supports_sector_floorsheet_and_notice_datasets(tmp_path: Path
 
     snapshot_count, record_count = normalizer.normalize_pending()
 
-    assert snapshot_count == 3
-    assert record_count == 3
+    assert snapshot_count == 4
+    assert record_count == 4
     assert db.list_sector_bars()[0].sector == "BANKING"
     assert db.list_floorsheet_trades()[0].buyer_broker == "58"
     assert db.list_notice_items()[0].title == "Margin circular"
+    assert db.list_symbols()[0].symbol == "NABIL"

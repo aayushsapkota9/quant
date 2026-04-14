@@ -22,6 +22,7 @@ class RightsDislocationStrategy(Strategy):
         corporate_events: list[CorporateEvent],
     ) -> list[Signal]:
         latest_bars = self.prepare_dataset(daily_bars=daily_bars, corporate_events=corporate_events)["latest_bars"]
+        min_discount = float(self._parameter("min_discount", self.min_discount))
         signals: list[Signal] = []
         for event in corporate_events:
             if event.event_type != "RIGHTS_OPEN":
@@ -37,7 +38,7 @@ class RightsDislocationStrategy(Strategy):
             if theoretical_value <= 0:
                 continue
             discount = (theoretical_value - traded_right_price) / theoretical_value
-            if discount < self.min_discount:
+            if discount < min_discount:
                 continue
             signals.append(
                 Signal(

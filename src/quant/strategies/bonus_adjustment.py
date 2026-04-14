@@ -22,6 +22,7 @@ class BonusAdjustmentStrategy(Strategy):
         corporate_events: list[CorporateEvent],
     ) -> list[Signal]:
         latest_bars = self.prepare_dataset(daily_bars=daily_bars, corporate_events=corporate_events)["latest_bars"]
+        min_discount = float(self._parameter("min_discount", self.min_discount))
         signals: list[Signal] = []
         for event in corporate_events:
             if event.event_type != "BONUS_ADJUSTMENT":
@@ -37,7 +38,7 @@ class BonusAdjustmentStrategy(Strategy):
                 continue
             theoretical_price = reference_close / (1 + bonus_rate)
             discount = (theoretical_price - latest_bar.close) / theoretical_price
-            if discount < self.min_discount:
+            if discount < min_discount:
                 continue
             signals.append(
                 Signal(

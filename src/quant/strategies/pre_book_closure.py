@@ -19,7 +19,12 @@ class PreBookClosureStrategy(Strategy):
         corporate_events: list[CorporateEvent],
     ) -> dict:
         latest_bars = {bar.symbol: bar for bar in sorted(daily_bars, key=lambda item: item.trade_date)}
-        return {"latest_bars": latest_bars, "events": corporate_events}
+        symbol_sector_map = {
+            bar.symbol.upper(): str(bar.metadata.get("sector") or "").upper()
+            for bar in daily_bars
+            if bar.metadata.get("sector")
+        }
+        return {"latest_bars": latest_bars, "events": corporate_events, "symbol_sector_map": symbol_sector_map}
 
     def generate_signals(
         self,
@@ -28,13 +33,23 @@ class PreBookClosureStrategy(Strategy):
         daily_bars: list[DailyBar],
         corporate_events: list[CorporateEvent],
     ) -> list[Signal]:
-        latest_bars = self.prepare_dataset(daily_bars=daily_bars, corporate_events=corporate_events)["latest_bars"]
+        prepared = self.prepare_dataset(daily_bars=daily_bars, corporate_events=corporate_events)
+        latest_bars = prepared["latest_bars"]
+        symbol_sector_map = prepared["symbol_sector_map"]
+        min_days_to_record = int(self._parameter("min_days_to_record", self.min_days_to_record))
+        max_days_to_record = int(self._parameter("max_days_to_record", self.max_days_to_record))
+        min_dividend_yield = float(self._parameter("min_dividend_yield", self.min_dividend_yield))
         signals: list[Signal] = []
         for event in corporate_events:
             if event.record_date is None:
                 continue
+            sector = symbol_sector_map.get(event.symbol.upper())
+            entry_shift = self.sector_profile_resolver.entry_window_shift_days(sector) if self.sector_profile_resolver else 0
+            holding_bias = self.sector_profile_resolver.holding_period_bias_days(sector) if self.sector_profile_resolver else 0
+            effective_min_days = max(min_days_to_record - entry_shift, 1)
+            effective_max_days = max(max_days_to_record - entry_shift, effective_min_days)
             days_to_record = (event.record_date - as_of).days
-            if days_to_record < self.min_days_to_record or days_to_record > self.max_days_to_record:
+            if days_to_record < effective_min_days or days_to_record > effective_max_days:
                 continue
             latest_bar = latest_bars.get(event.symbol)
             if latest_bar is None:
@@ -42,10 +57,10 @@ class PreBookClosureStrategy(Strategy):
             dividend_yield = float(event.metadata.get("dividend_yield") or 0)
             if dividend_yield <= 0 and event.value:
                 dividend_yield = event.value / latest_bar.close
-            if dividend_yield < self.min_dividend_yield:
+            if dividend_yield < min_dividend_yield:
                 continue
 
-            holding_days = max(days_to_record - 2, 1)
+            holding_days = max(days_to_record - 2 + holding_bias, 1)
             confidence = min(0.95, 0.55 + dividend_yield * 3)
             signals.append(
                 Signal(
@@ -66,6 +81,9 @@ class PreBookClosureStrategy(Strategy):
                         "event_id": event.event_id,
                         "dividend_yield": dividend_yield,
                         "record_date": event.record_date.isoformat(),
+                        "sector": sector,
+                        "sector_profile_applied": bool(self.sector_profile_resolver and sector),
+                        "entry_window_shift_days": entry_shift,
                     },
                 )
             )

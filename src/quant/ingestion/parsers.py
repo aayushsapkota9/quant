@@ -5,7 +5,8 @@ import json
 from datetime import date, datetime
 from io import StringIO
 
-from quant.domain.models import CorporateEvent, DailyBar, FloorsheetTrade, NoticeItem, SectorBar
+from quant.domain.sectors import canonicalize_sector
+from quant.domain.models import AuctionItem, CorporateEvent, DailyBar, FloorsheetTrade, NewsItem, NoticeItem, SectorBar, Symbol
 
 
 def parse_daily_bars_csv(text: str) -> list[DailyBar]:
@@ -62,7 +63,7 @@ def parse_sector_bars_csv(text: str) -> list[SectorBar]:
         bars.append(
             SectorBar(
                 trade_date=date.fromisoformat(row["trade_date"]),
-                sector=row["sector"].strip().upper(),
+                sector=canonicalize_sector(row["sector"]) or row["sector"].strip().upper(),
                 open=float(row["open"]),
                 high=float(row["high"]),
                 low=float(row["low"]),
@@ -71,6 +72,27 @@ def parse_sector_bars_csv(text: str) -> list[SectorBar]:
             )
         )
     return bars
+
+
+def parse_symbols_csv(text: str) -> list[Symbol]:
+    reader = csv.DictReader(StringIO(text))
+    symbols: list[Symbol] = []
+    for row in reader:
+        if not row.get("symbol"):
+            continue
+        metadata = json.loads(row["metadata_json"]) if row.get("metadata_json") else {}
+        is_active_value = str(row.get("is_active", "1")).strip().lower()
+        symbols.append(
+            Symbol(
+                symbol=row["symbol"].strip().upper(),
+                name=row.get("name") or None,
+                sector=canonicalize_sector(row.get("sector")) or None,
+                instrument_type=(row.get("instrument_type") or "EQUITY").strip().upper(),
+                is_active=is_active_value not in {"0", "false", "no"},
+                metadata=metadata,
+            )
+        )
+    return symbols
 
 
 def parse_floorsheet_trades_csv(text: str) -> list[FloorsheetTrade]:
@@ -113,3 +135,49 @@ def parse_notice_items_csv(text: str) -> list[NoticeItem]:
             )
         )
     return notices
+
+
+def parse_news_items_csv(text: str) -> list[NewsItem]:
+    reader = csv.DictReader(StringIO(text))
+    items: list[NewsItem] = []
+    for row in reader:
+        if not row.get("news_id"):
+            continue
+        metadata = json.loads(row["metadata_json"]) if row.get("metadata_json") else {}
+        items.append(
+            NewsItem(
+                news_id=row["news_id"],
+                source=row["source"],
+                published_at=datetime.fromisoformat(row["published_at"]),
+                title=row["title"],
+                url=row["url"],
+                body=row.get("body"),
+                metadata=metadata,
+            )
+        )
+    return items
+
+
+def parse_auction_items_csv(text: str) -> list[AuctionItem]:
+    reader = csv.DictReader(StringIO(text))
+    items: list[AuctionItem] = []
+    for row in reader:
+        if not row.get("auction_id") or not row.get("symbol"):
+            continue
+        metadata = json.loads(row["metadata_json"]) if row.get("metadata_json") else {}
+        items.append(
+            AuctionItem(
+                auction_id=row["auction_id"],
+                symbol=row["symbol"].strip().upper(),
+                company_name=row.get("company_name") or row["symbol"].strip().upper(),
+                share_type=row.get("share_type") or "UNKNOWN",
+                units=int(row["units"]),
+                auction_price=float(row["auction_price"]),
+                opening_date=date.fromisoformat(row["opening_date"]) if row.get("opening_date") else None,
+                closing_date=date.fromisoformat(row["closing_date"]) if row.get("closing_date") else None,
+                status=row.get("status") or "OPEN",
+                source=row.get("source") or "manual",
+                metadata=metadata,
+            )
+        )
+    return items

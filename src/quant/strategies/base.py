@@ -9,6 +9,13 @@ from quant.domain.models import BacktestResult, CorporateEvent, DailyBar, Signal
 class Strategy(ABC):
     strategy_id: str
 
+    def __init__(self, *, parameters: dict | None = None, sector_profile_resolver=None) -> None:
+        self.parameters = parameters or {}
+        self.sector_profile_resolver = sector_profile_resolver
+
+    def _parameter(self, name: str, default):
+        return self.parameters.get(name, default)
+
     @abstractmethod
     def prepare_dataset(
         self,
