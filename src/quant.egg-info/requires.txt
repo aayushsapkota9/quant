@@ -1,0 +1,9 @@
+pydantic<3,>=2.7
+typer<1,>=0.12
+polars<2,>=1.6
+duckdb<2,>=1.1
+apscheduler<4,>=3.10
+requests<3,>=2.31
+beautifulsoup4<5,>=4.12
+lxml<6,>=5.1
+pandas<3,>=2.2

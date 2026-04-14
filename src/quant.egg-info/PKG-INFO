@@ -1,0 +1,14 @@
+Metadata-Version: 2.4
+Name: quant
+Version: 0.1.0
+Summary: Research-first NEPSE trading platform
+Requires-Python: >=3.12
+Requires-Dist: pydantic<3,>=2.7
+Requires-Dist: typer<1,>=0.12
+Requires-Dist: polars<2,>=1.6
+Requires-Dist: duckdb<2,>=1.1
+Requires-Dist: apscheduler<4,>=3.10
+Requires-Dist: requests<3,>=2.31
+Requires-Dist: beautifulsoup4<5,>=4.12
+Requires-Dist: lxml<6,>=5.1
+Requires-Dist: pandas<3,>=2.2
